@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 @dataclass(slots=True)
@@ -29,7 +29,7 @@ class ToolCall:
 
     id: str
     name: str
-    arguments: Dict[str, Any]
+    arguments: dict[str, Any]
 
 
 @dataclass(slots=True)
@@ -106,7 +106,7 @@ class LLMMessage:
 
     role: str
     content: str | None = None
-    tool_calls: List[ToolCall] = field(default_factory=list)
+    tool_calls: list[ToolCall] = field(default_factory=list)
     tool_call_id: str | None = None
     name: str | None = None
 
@@ -133,11 +133,11 @@ class LLMResponse:
         Token 使用量等資訊。 不同 Provider 提供的欄位可能不同， 因此使用 Dict 保留彈性。
     """
 
-    content: Optional[str]
-    tool_calls: List[ToolCall] = field(default_factory=list)
+    content: str | None
+    tool_calls: list[ToolCall] = field(default_factory=list)
 
-    model: Optional[str] = None
-    usage: Dict[str, Any] = field(default_factory=dict)
+    model: str | None = None
+    usage: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -206,7 +206,31 @@ class AgentResult:
     """
 
     answer: str
-    model: Optional[str] = None
-    usage: Dict[str, Any] = field(default_factory=dict)
-    tool_calls: List[ToolCall] = field(default_factory=list)
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    model: str | None = None
+    usage: dict[str, Any] = field(default_factory=dict)
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class RetrievedDocument:
+    """Agent Runtime 使用的文件檢索結果。
+
+    將不同 Retrieval Provider 的搜尋結果統一為 Domain Contract，
+    避免上層 Agent 依賴特定資料庫或向量搜尋實作。
+
+    Attributes:
+        id: Chunk 的唯一識別碼。
+        document_id: 所屬文件的識別碼。
+        chunk_index: Chunk 在原始文件中的順序。
+        content: Chunk 的文字內容。
+        metadata: Chunk 的額外 metadata。
+        similarity_score: Query 與 Chunk 之間的餘弦相似度。
+    """
+
+    id: str
+    document_id: str
+    chunk_index: int
+    content: str
+    metadata: dict[str, Any] | None
+    similarity_score: float
