@@ -3,28 +3,34 @@ from typing import Any
 
 
 @dataclass(slots=True)
-class ToolCall:
+class ToolDefinition:
+    """Agent Runtime 使用的工具定義。
+
+    描述工具的名稱、用途及輸入參數，
+    不包含任何特定 LLM Provider 的格式。
+
+    Attributes:
+        name: 工具的唯一名稱，例如 search_knowledge_base。
+        description: 讓 LLM 理解工具用途的描述。
+        parameters: 工具輸入參數的 JSON Schema。
     """
-    LLM 要求執行 Tool 時所產生的 Tool Call Contract。
 
-    例如 LLM 決定：
+    name: str
+    description: str
+    parameters: dict[str, Any]
 
-        search_knowledge_base(
-            query="開立證券戶條件"
-        )
 
-    就可以轉換成：
+@dataclass(slots=True)
+class ToolCall:
+    """LLM 要求執行工具時產生的呼叫請求。
 
-        ToolCall(
-            id="call_123",
-            name="search_knowledge_base",
-            arguments={
-                "query": "開立證券戶條件"
-            },
-        ),
+    僅描述 LLM 決定呼叫的工具名稱與參數意圖，
+    不負責實際執行工具邏輯。
 
-    注意：
-    ToolCall 只描述「LLM 想做什麼」， 不負責實際執行 Tool。
+    Attributes:
+        id: 此次工具呼叫的唯一識別碼，用於與 ToolResult 對應。
+        name: 欲呼叫的工具名稱，例如 search_knowledge_base。
+        arguments: 傳遞給工具的輸入參數字典。
     """
 
     id: str
@@ -34,74 +40,17 @@ class ToolCall:
 
 @dataclass(slots=True)
 class LLMMessage:
-    """
-    LLM 對話訊息的 Domain Contract。
+    """Agent Runtime 使用的對話訊息模型。
 
-    這是 Agent Runtime 自己定義的 Message 格式，
-    不直接使用 LangChain 的 HumanMessage / AIMessage / ToolMessage。
-    後續由 LLM Adapter 負責將這個 Domain Model 轉換成 LiteLLM / LangChain 所需要的格式。
+    統一系統內部與 LLM 互動的訊息格式，避免直接依賴特定框架
+    （如 LangChain 的 Message 類別），由 Adapter 負責對外格式轉換。
 
-    例如：
-
-        - 一般 user message
-
-            LLMMessage(
-                role="user",
-                content="如何開立證券戶？"
-            )
-
-        - assistant 普通回覆
-
-            LLMMessage(
-                role="assistant",
-                content="我來幫你查詢。",
-            )
-
-        - assistant Tool Call
-
-            LLMMessage(
-                role="assistant",
-                content=None,
-                tool_calls=[
-                    ToolCall(
-                        id="call_123",
-                        name="get_weather",
-                        arguments={"city": "台北"},
-                    )
-                ],
-            )
-
-        - tool result
-
-            LLMMessage(
-                role="tool",
-                content="台北目前 25°C，晴天。",
-                tool_call_id="call_123",
-                name="get_weather",
-            )
-
-
-
-    role 表示誰產生這個 message，預期包含：
-        - system
-        - user
-        - assistant
-        - tool
-
-    content：
-        實際訊息內容。
-        但是 Tool Calling 時，content=None是合法的，因為這一輪 assistant 不一定在說話，而是在提出 Tool Call。
-
-
-    tool_calls :
-        只有 assistant message 需要。
-
-    tool_call_id:
-        Tool message 用來說：「這個 Tool Result 是回應哪一個 Tool Call？」
-
-    name:
-        主要讓 tool message 可以保留實際 Tool 名稱
-
+    Attributes:
+        role: 訊息發送者角色，預期為 system、user、assistant 或 tool。
+        content: 訊息文字內容；當 assistant 發起 Tool Call 時可為 None。
+        tool_calls: assistant 要求執行的工具呼叫清單，僅 assistant 角色使用。
+        tool_call_id: 對應原始 ToolCall 的識別碼，僅 tool 角色使用。
+        name: 實際執行的工具名稱，主要供 tool 角色保留來源工具資訊。
     """
 
     role: str
@@ -113,59 +62,34 @@ class LLMMessage:
 
 @dataclass(slots=True)
 class LLMResponse:
-    """
-    LLM 推論結果的 Domain Contract。
+    """Agent Runtime 使用的 LLM 單次推論結果。
 
-    用來隔離不同 LLM Provider 的 Response 格式。
+    隔離 LiteLLM、Ollama、OpenAI 等不同 LLM Provider 的原始回應格式，由 Adapter 正規化後提供給上層 Agent 迴圈判斷下一步。
 
-    例如 LiteLLM、Ollama、OpenAI 等 Provider 最後都應該被 Adapter 正規化成這個格式。
-
-    content：
-        LLM 產生的文字內容。
-
-    tool_calls：
-        如果 LLM 決定呼叫 Tool， 則會在這裡提供 ToolCall。
-
-    model：
-        實際使用的模型名稱。
-
-    usage：
-        Token 使用量等資訊。 不同 Provider 提供的欄位可能不同， 因此使用 Dict 保留彈性。
+    Attributes:
+        content: LLM 生成的文字回覆內容；若僅觸發工具呼叫則可能為 None。
+        tool_calls: LLM 決定呼叫的工具請求清單。
+        model: 實際執行本次推論的模型名稱。
+        usage: Token 消耗等用量資訊，保留字典結構以相容各 Provider 差異。
     """
 
     content: str | None
     tool_calls: list[ToolCall] = field(default_factory=list)
-
     model: str | None = None
     usage: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
 class ToolResult:
-    """
-    Tool 執行結果的 Domain Contract。
+    """Agent Runtime 使用的工具執行結果。
 
-    ToolCall 描述： 「LLM 要做什麼」
-    ToolResult 描述： 「Tool 實際做完後得到什麼」
+    與 ToolCall 對應，描述工具實際執行完成後回傳給 Agent 與 LLM 的輸出狀態。
 
-    例如：
-        ToolResult(
-            tool_call_id="call_123",
-            name="search_knowledge_base",
-            content="開立證券戶需要準備..."
-        )
-
-    tool_call_id：
-        用來對應原本的 ToolCall。
-
-    name：
-        實際執行的 Tool 名稱。
-
-    content：
-        Tool 回傳給 Agent / LLM 的結果。
-
-    is_error：
-        表示 Tool 執行是否失敗。
+    Attributes:
+        tool_call_id: 對應原始 ToolCall 的識別碼。
+        name: 實際執行的工具名稱。
+        content: 工具執行後回傳的文字結果或錯誤說明。
+        is_error: 標記本次工具執行是否發生錯誤。
     """
 
     tool_call_id: str
@@ -176,33 +100,17 @@ class ToolResult:
 
 @dataclass(slots=True)
 class AgentResult:
-    """
-    Agent Workflow 最終輸出的 Domain Contract。
+    """Agent Workflow 最終輸出的推論結果。
 
-    這是整個 Agent Runtime 對外傳遞的最終推論結果。
+    作為整個 Agent Runtime 對外回傳的統一契約，
+    包含最終回覆、模型用量與可供觀測除錯的執行歷程。
 
-    例如：
-
-        AgentResult(
-            answer="開立證券戶需要準備...",
-            model="llama3.1",
-            usage={"total_tokens": 250},
-        )
-
-    answer：
-        Agent 最終回覆給使用者的文字。
-
-    model：
-        最終使用的 LLM。
-
-    usage：
-        Token 使用量等資訊。
-
-    tool_calls：
-        本次 Agent 推論過程中使用過的 Tool， 可用於 logging、debugging、observability。
-
-    metadata：
-        保留額外的 workflow metadata， 例如 latency、retrieved_documents 等資訊。
+    Attributes:
+        answer: Agent 最終回覆給使用者的文字內容。
+        model: 最終產生回覆所使用的 LLM 名稱。
+        usage: 整體推論流程的 Token 使用量等統計資訊。
+        tool_calls: 本次推論過程中使用過的工具呼叫紀錄，供日誌與追蹤使用。
+        metadata: 額外的流程中繼資料，例如延遲時間或檢索到的文件清單。
     """
 
     answer: str

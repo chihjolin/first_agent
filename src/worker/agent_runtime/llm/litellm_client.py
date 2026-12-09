@@ -4,20 +4,26 @@ from typing import Any, Sequence, cast
 from litellm import completion
 from litellm.types.utils import ChatCompletionMessageToolCall, Choices, ModelResponse
 
-from src.worker.agent_runtime.domain.models import LLMMessage, LLMResponse, ToolCall
+from src.worker.agent_runtime.domain.models import (
+    LLMMessage,
+    LLMResponse,
+    ToolCall,
+    ToolDefinition,
+)
 from src.worker.agent_runtime.llm.base import BaseLLM
 
 
 class LiteLLMClient(BaseLLM):
-    """
-    LiteLLM Adapter。
+    """使用 LiteLLM SDK 實作的 LLM Adapter。
 
-    將 Agent Runtime 的 BaseLLM Interface
-    實作為 LiteLLM Python SDK。
+    將 Agent Runtime 的 Domain Contract 轉換為 LiteLLM 所需的
+    Request 格式，並將 Provider Response 正規化為 Domain Model。
 
-    LiteLLM 再負責將統一的 request
-    轉換到實際的 LLM Provider，
-    例如 Ollama、OpenAI、Anthropic 等。
+    LiteLLM 負責處理底層 Provider 的通訊與格式差異，
+    例如 Ollama、OpenAI 或 Anthropic。
+
+    此 Adapter 目前支援一般文字推論與 Tool Calling，
+    不負責實際執行工具。
     """
 
     def __init__(
@@ -26,24 +32,15 @@ class LiteLLMClient(BaseLLM):
         api_base: str | None = None,
         temperature: float = 0.0,
     ) -> None:
-        """
-        初始化 LiteLLM Client。
+        """初始化 LiteLLM Client。
 
         Args:
-            model:
-                LiteLLM 使用的 model identifier。
-
-                例如：
-                    ollama/llama3.2
-
-            api_base:
-                Provider API endpoint。
-
-                例如 Ollama：
-                    http://localhost:11434
-
-            temperature:
-                LLM sampling temperature。
+            model: LiteLLM 使用的模型識別名稱，例如
+                ``ollama/llama3.2``。
+            api_base: Provider API Endpoint，例如 Ollama 的
+                ``http://localhost:11434``。若為 None，使用 Provider
+                預設設定。
+            temperature: LLM Sampling Temperature，預設為 0.0。
         """
         self.model = model
         self.api_base = api_base
@@ -52,31 +49,31 @@ class LiteLLMClient(BaseLLM):
     def generate(
         self,
         messages: Sequence[LLMMessage],
-        tools: Sequence[Any] | None = None,
+        tools: Sequence[ToolDefinition] | None = None,
     ) -> LLMResponse:
-        """
-        執行一次非 Streaming LLM inference。
+        """執行一次非 Streaming LLM 推論。
 
-        支援：
-            - 一般文字回覆
-            - Tool Calling
+        將 Domain Message 與 ToolDefinition 轉換為 LiteLLM
+        Request，呼叫 Provider 完成推論，再將回應轉換為
+        Domain LLMResponse。
 
-        目前尚不處理：
-            - Tool execution
-            - Streaming
-            - Token Usage
+        支援一般文字回覆與 Tool Calling，但不負責工具執行。
 
-        流程：
+        Args:
+            messages: Agent 目前的對話上下文。
+            tools: 可選的 Domain ToolDefinition 清單。
 
-            LLMMessage
-                ↓
-            LiteLLM request
-                ↓
-            completion()
-                ↓
-            LiteLLM ModelResponse
-                ↓
-            Domain LLMResponse
+        Returns:
+            正規化後的 LLMResponse，包含文字內容、Tool Calls
+            與模型資訊。
+
+        Raises:
+            ValueError: Provider 回傳不支援的 Tool Call 型別，
+                或 Tool Call 缺少 Function Name。
+            json.JSONDecodeError: Tool Call 的 arguments
+                無法解析為有效 JSON。
+            Exception: LiteLLM 或底層 Provider 發生錯誤時，
+                將原始例外向上傳遞。
         """
         # ------------------------------------------
         # 1. 將 Domain Message 轉換為 LiteLLM format
@@ -103,7 +100,7 @@ class LiteLLMClient(BaseLLM):
             completion_kwargs["api_base"] = self.api_base
 
         if tools:
-            completion_kwargs["tools"] = list(tools)
+            completion_kwargs["tools"] = self._convert_tools(tools)
 
         # ------------------------------------------
         # 3. 呼叫 LiteLLM
@@ -165,3 +162,31 @@ class LiteLLMClient(BaseLLM):
             model=response.model,
             usage={},
         )
+
+    @staticmethod
+    def _convert_tools(
+        tools: Sequence[ToolDefinition],
+    ) -> list[dict[str, Any]]:
+        """將 Domain ToolDefinition 轉換為 LiteLLM Tool Schema。
+
+        將 Provider-neutral 的工具定義映射為 LiteLLM
+        所需的 Function Calling 格式，避免 Domain Layer
+        直接依賴 Provider-specific Schema。
+
+        Args:
+            tools: Agent Runtime 的工具定義清單。
+
+        Returns:
+            LiteLLM 相容的 Function Tool Schema 清單。
+        """
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.parameters,
+                },
+            }
+            for tool in tools
+        ]
