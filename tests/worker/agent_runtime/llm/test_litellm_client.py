@@ -1,65 +1,9 @@
-import json
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from src.worker.agent_runtime.domain.models import LLMMessage, ToolDefinition
 from src.worker.agent_runtime.llm.litellm_client import LiteLLMClient
-
-
-@pytest.fixture
-def llm() -> LiteLLMClient:
-    """建立測試用 LiteLLMClient。"""
-    return LiteLLMClient(
-        model="ollama/llama3.2",
-        api_base="http://localhost:11434",
-        temperature=0.0,
-    )
-
-
-@pytest.fixture
-def tool_definition() -> ToolDefinition:
-    """建立測試用 Domain ToolDefinition。"""
-    return ToolDefinition(
-        name="get_weather",
-        description="取得指定城市的天氣。",
-        parameters={
-            "type": "object",
-            "properties": {
-                "city": {
-                    "type": "string",
-                    "description": "城市名稱。",
-                }
-            },
-            "required": ["city"],
-        },
-    )
-
-
-def build_llm_response(
-    content: str | None = "測試回覆", tool_calls: list | None = None
-) -> SimpleNamespace:
-    """建立模擬 LiteLLM ModelResponse。
-
-    Args:
-        content: Assistant message 的文字內容。
-        tool_calls: Assistant message 的 Tool Calls。
-
-    Returns:
-        符合 LiteLLM Response 使用欄位的測試物件。
-    """
-    message = SimpleNamespace(
-        content=content,
-        tool_calls=tool_calls or [],
-    )
-
-    choice = SimpleNamespace(message=message)
-
-    return SimpleNamespace(
-        choices=[choice],
-        model="ollama/llama3.2",
-    )
 
 
 def test_convert_tools_maps_domain_definition_to_litellm_schema(
@@ -92,11 +36,12 @@ def test_convert_tools_maps_domain_definition_to_litellm_schema(
 
 def test_generate_maps_text_response_and_request(
     llm: LiteLLMClient,
+    llm_response_factory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """驗證一般文字推論的 Request 與 Response 映射。"""
     mock_completion = MagicMock(
-        return_value=build_llm_response(content="這是一段測試回覆。")
+        return_value=llm_response_factory(content="這是一段測試回覆。")
     )
 
     monkeypatch.setattr(
@@ -142,11 +87,12 @@ def test_generate_maps_text_response_and_request(
 
 def test_generate_maps_tool_definition_before_calling_provider(
     llm: LiteLLMClient,
+    llm_response_factory,
     tool_definition: ToolDefinition,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """驗證 generate 將 Domain ToolDefinition 轉換後才傳給 Provider。"""
-    mock_completion = MagicMock(return_value=build_llm_response())
+    mock_completion = MagicMock(return_value=llm_response_factory())
 
     monkeypatch.setattr(
         "src.worker.agent_runtime.llm.litellm_client.completion",
@@ -171,6 +117,7 @@ def test_generate_maps_tool_definition_before_calling_provider(
 
 
 def test_generate_omits_optional_parameters_when_not_configured(
+    llm_response_factory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """驗證未設定 api_base 和 tools 時，不傳入對應參數。"""
@@ -179,7 +126,7 @@ def test_generate_omits_optional_parameters_when_not_configured(
         api_base=None,
     )
 
-    mock_completion = MagicMock(return_value=build_llm_response())
+    mock_completion = MagicMock(return_value=llm_response_factory())
 
     monkeypatch.setattr(
         "src.worker.agent_runtime.llm.litellm_client.completion",
@@ -205,11 +152,12 @@ def test_generate_omits_optional_parameters_when_not_configured(
 @pytest.mark.parametrize("tools", [None, []])
 def test_generate_omits_empty_tools(
     llm: LiteLLMClient,
+    llm_response_factory,
     tools: list[ToolDefinition] | None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """驗證 None 或空工具清單不會傳入 Provider。"""
-    mock_completion = MagicMock(return_value=build_llm_response())
+    mock_completion = MagicMock(return_value=llm_response_factory())
 
     monkeypatch.setattr(
         "src.worker.agent_runtime.llm.litellm_client.completion",

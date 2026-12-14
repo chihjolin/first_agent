@@ -68,8 +68,7 @@ class LiteLLMClient(BaseLLM):
             與模型資訊。
 
         Raises:
-            ValueError: Provider 回傳不支援的 Tool Call 型別，
-                或 Tool Call 缺少 Function Name。
+            ValueError: 訊息格式或 Provider 回傳的 Tool Call 不合法。
             json.JSONDecodeError: Tool Call 的 arguments
                 無法解析為有效 JSON。
             Exception: LiteLLM 或底層 Provider 發生錯誤時，
@@ -78,13 +77,7 @@ class LiteLLMClient(BaseLLM):
         # ------------------------------------------
         # 1. 將 Domain Message 轉換為 LiteLLM format
         # ------------------------------------------
-        request_messages = [
-            {
-                "role": message.role,
-                "content": message.content,
-            }
-            for message in messages
-        ]
+        request_messages = self._convert_messages(messages)
 
         # ------------------------------------------
         # 2. 建立 LiteLLM request
@@ -162,6 +155,93 @@ class LiteLLMClient(BaseLLM):
             model=response.model,
             usage={},
         )
+
+    @classmethod
+    def _convert_messages(
+        cls,
+        messages: Sequence[LLMMessage],
+    ) -> list[dict[str, Any]]:
+        """將 Domain LLMMessage 序列轉換為 LiteLLM 支援的訊息格式。
+
+        Args:
+            messages: Agent Runtime 的對話訊息序列。
+
+        Returns:
+            LiteLLM 相容的訊息字典清單。
+
+        Raises:
+            ValueError: 任一訊息違反角色與欄位契約時。
+        """
+        return [cls._convert_message(message) for message in messages]
+
+    @staticmethod
+    def _convert_message(message: LLMMessage) -> dict[str, Any]:
+        """將單一 Domain LLMMessage 轉換為 LiteLLM 訊息字典。
+
+        Args:
+            message: 單一對話訊息。
+
+        Returns:
+            符合 LiteLLM / OpenAI 規範的訊息字典。
+
+        Raises:
+            ValueError: 訊息角色與欄位組合不合法時。
+        """
+        # 1. 非 assistant 角色不可夾帶 tool_calls
+        if message.tool_calls and message.role != "assistant":
+            raise ValueError("Only assistant messages can include tool_calls.")
+
+        # 2. 特別處理 role="tool"
+        if message.role == "tool":
+
+            # tool_call_id 必須是非空字串
+            if (
+                not isinstance(message.tool_call_id, str)
+                or not message.tool_call_id.strip()
+            ):
+                raise ValueError("Tool message must include a non-empty tool_call_id.")
+
+            # content 必須是字串，但允許空字串
+            if not isinstance(message.content, str):
+                raise ValueError("Tool message content must be a string.")
+
+            payload: dict[str, Any] = {
+                "role": "tool",
+                "tool_call_id": message.tool_call_id,
+                "content": message.content,
+            }
+
+            if message.name is not None:
+                payload["name"] = message.name
+
+            return payload
+
+        # 3. 一般訊息：system / user / assistant
+        payload = {
+            "role": message.role,
+            "content": message.content,
+        }
+
+        # 4. Assistant Tool Calls Mapping: 僅在 assistant 確實有 tool_calls 時才加入欄位
+        if message.tool_calls:
+            payload["tool_calls"] = [
+                {
+                    "id": tool_call.id,
+                    "type": "function",
+                    "function": {
+                        "name": tool_call.name,
+                        # LiteLLM / OpenAI-compatible Tool Call 的 function.arguments 預期是 JSON 字串。所以必須轉換成："{\"city\": \"台中\"}"
+                        "arguments": json.dumps(
+                            tool_call.arguments,
+                            # 讓中文直接保留，而不是轉成 Unicode Escape
+                            ensure_ascii=False,
+                        ),
+                    },
+                }
+                for tool_call in message.tool_calls
+            ]
+
+        return payload
 
     @staticmethod
     def _convert_tools(
