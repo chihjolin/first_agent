@@ -39,6 +39,25 @@ class ToolCall:
 
 
 @dataclass(slots=True)
+class ToolResult:
+    """Agent Runtime 使用的工具執行結果。
+
+    與 ToolCall 對應，描述工具實際執行完成後回傳給 Agent 與 LLM 的輸出狀態。
+
+    Attributes:
+        tool_call_id: 對應原始 ToolCall 的識別碼。
+        name: 實際執行的工具名稱。
+        content: 工具執行後回傳的文字結果或錯誤說明。
+        is_error: 標記本次工具執行是否發生錯誤。
+    """
+
+    tool_call_id: str
+    name: str
+    content: str
+    is_error: bool = False
+
+
+@dataclass(slots=True)
 class LLMMessage:
     """Agent Runtime 使用的對話訊息模型。
 
@@ -77,25 +96,6 @@ class LLMResponse:
     tool_calls: list[ToolCall] = field(default_factory=list)
     model: str | None = None
     usage: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass(slots=True)
-class ToolResult:
-    """Agent Runtime 使用的工具執行結果。
-
-    與 ToolCall 對應，描述工具實際執行完成後回傳給 Agent 與 LLM 的輸出狀態。
-
-    Attributes:
-        tool_call_id: 對應原始 ToolCall 的識別碼。
-        name: 實際執行的工具名稱。
-        content: 工具執行後回傳的文字結果或錯誤說明。
-        is_error: 標記本次工具執行是否發生錯誤。
-    """
-
-    tool_call_id: str
-    name: str
-    content: str
-    is_error: bool = False
 
 
 @dataclass(slots=True)
