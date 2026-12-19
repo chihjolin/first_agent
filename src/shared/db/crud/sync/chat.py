@@ -21,7 +21,6 @@ class ChatSessionSyncRepository(BaseSyncRepository[ChatSession]):
         self,
         session_id: str,
     ) -> ChatSession | None:
-        pass
         """查詢並鎖定指定的 ChatSession。
 
         使用 PostgreSQL SELECT FOR UPDATE 取得資料列排他鎖，
